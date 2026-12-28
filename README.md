@@ -26,38 +26,40 @@
 ---
 
 > [!IMPORTANT]
-> ### 🚀 RX 9070 XT / RDNA 4 (`gfx1201`) 算子提速版 · by [`codya7319`](https://github.com/codya7319)
+> ### 🚀 RX 9070 XT / RDNA 4 (`gfx1201`) 算子与流式搬运提速版 · by [`codya7319`](https://github.com/codya7319)
 >
-> 基于 [`jaseyou/tela-rocm`](https://github.com/jaseyou/tela-rocm) `v0.6.1`（`9c98a1a`），针对 **AMD RDNA 4 (`gfx1201`) / ROCm 7.2** 做了 **4 项底层 GPU 算子优化 + 2 项内核边界修复**（已拆分为 [PR #1](https://github.com/jaseyou/tela-rocm/pull/1)、[PR #2](https://github.com/jaseyou/tela-rocm/pull/2)、[PR #3](https://github.com/jaseyou/tela-rocm/pull/3) 提交上游）：
+> 基于 [`jaseyou/tela-rocm`](https://github.com/jaseyou/tela-rocm) `v0.6.1`（`9c98a1a`），针对 **AMD RDNA 4 (`gfx1201`) / ROCm 7.2 / 32 GB Windows 11** 做了 **5 项底层 GPU 算子优化 + 1 项内存流式搬运优化 + 2 项内核边界修复**（已全部拆分为 [PR #1](https://github.com/jaseyou/tela-rocm/pull/1)、[PR #2](https://github.com/jaseyou/tela-rocm/pull/2)、[PR #3](https://github.com/jaseyou/tela-rocm/pull/3)、[PR #4](https://github.com/jaseyou/tela-rocm/pull/4)、[PR #5](https://github.com/jaseyou/tela-rocm/pull/5) 提交上游）：
 >
+> - ⚡ **1080p 5.88 秒全流程稳进 5 分钟内**：两轮无插桩实测 **`296.88 s` / `298.42 s`**（均值 **`297.65 s`**，相比估算暖跑基线 `~348 s` 提速约 **`1.17×`**，总省 **`~50 秒`**，峰值显存 **`11.77 GiB` 零增加**）
+> - ⚡ **DiT 主推理累计实测省 `~30 秒`**：实测 `276.61 s → 246.18–247.68 s`（均值 `246.93 s`，常规 LoRA 切原生 rocBLAS + Dense 8-wave LDS 投票 `global_inv: 6 → 0` + 私有 Scratch `48 B → 0 B` + 无 padding 完整 tile 特化 / 4 路 `tile_max` / 跨 `nt` PV 预取 + `2×32 MiB` 小锁页中转池与 `RingFeeder` 异步搬运）
 > - ⚡ **视频 VAE 解码提速 `1.79×`**：实测 `43.51 s → 24.31 s`（单这一步直接省 **`19.20 秒`**，原生 RDNA 4 WMMA 替代模拟路径，`ds_bpermute: 968 → 15`）
-> - ⚡ **DiT 主推理实测省 `22.15 秒`**：实测 `276.61 s → 254.46 s`（常规 LoRA 切原生 rocBLAS + Dense 8-wave LDS 投票 `global_inv: 6 → 0` + 私有 Scratch `48 B → 0 B` + INT8 WMMA 调度优化）
-> - ⚡ **1080p 5.88 秒全流程压进 5 分钟**：热跑实测 **`301.21–304.98 s`**（相比估算暖跑基线 `~348 s` 提速约 **`1.14–1.16×`**，总省 **`~43–47 秒`**，峰值显存 **`11.77 GiB` 零增加**）
-> - 📦 **Windows `gfx1201` 替换包直接下载**：👉 **[v0.6.1-gfx1201-perf Release](https://github.com/codya7319/tela-rocm/releases/tag/v0.6.1-gfx1201-perf)**（RX 9070 / RX 9070 XT / R9700 覆盖 `bin/tela.exe` 与 `bin/tela.dll` 即可）
+> - 📦 **Windows `gfx1201` 替换包直接下载**：👉 **[v0.6.1-gfx1201-perf.2 Release](https://github.com/codya7319/tela-rocm/releases/tag/v0.6.1-gfx1201-perf.2)**（RX 9070 / RX 9070 XT / R9700 覆盖 `bin/tela.exe` 与 `bin/tela.dll` 即可）
 
 ### 📊 RX 9070 XT 16 GB (`gfx1201`) 实测对比 / Controlled Benchmark
 
-*测试任务：`1920×1088`、`141f @ 24fps` (`5.88 s`)、`FL2VA INT8` + `Turbo v4 :branch`、`6+2` 步、`--spark on --spark-warmup 0.35 --spark-topk 0.35`、`seed=20261232`（Windows 11 + ROCm 7.2 / Clang 21）*
+*测试任务：`1920×1088`、`141f @ 24fps` (`5.88 s`)、`FL2VA INT8` + `Turbo v4 :branch`、`6+2` 步、`--spark on --spark-warmup 0.35 --spark-topk 0.35`、`seed=20261232`（Windows 11 + 32 GB RAM + ROCm 7.2 / Clang 21）*
 
-| 指标 / Metric | 原版 `v0.6.1` (`9c98a1a`) | **本优化版 (`rdna4-perf`)** | **核心提升 / Gain** |
-| :--- | :---: | :---: | :---: |
-| **Video VAE 解码** | `43.51 s` | **`24.31 s`** | **`1.79×`（省 `19.20 s`）** |
-| **DiT 采样 (`dit`)** | `276.61 s` | **`254.46 s`** | **实测省 `22.15 s`** |
-| **全流程总耗时** | `366.17 s` 冷跑 (`~348 s` 估算热跑) | **`301.21–304.98 s`** 热跑 | **约 `1.14–1.16×`（省 `~43–47 s`）** |
-| **峰值显存 (VRAM)** | `11.77 GiB` | **`11.77 GiB`** | **零增加** |
-| **关键 ISA 反汇编实证** | VAE `968` `ds_bpermute` / Dense `48 B` Scratch & `6` `global_inv` | **VAE `15` `ds_bpermute` / Dense `0 B` Scratch & `0` `global_inv`** | **零 VGPR Spill** |
+| 指标 / Metric | 原版 `v0.6.1` (`9c98a1a`) | Round 1 (`#1–#3`) | **本优化版 (`#1–#5` / `rdna4-perf`)** | **核心提升 / Gain** |
+| :--- | :---: | :---: | :---: | :---: |
+| **Video VAE 解码** | `43.51 s` | `24.31–24.33 s` | **`24.31 s`** | **`1.79×`（省 `19.20 s`）** |
+| **DiT 采样 (`dit`)** | `276.61 s` | `252.54 s` | **`246.18–247.68 s`（均值 `246.93 s`）** | **实测省 `~29.7 s`** |
+| **全流程总耗时** | `366.17 s` 冷跑 (`~348 s` 估算热跑) | `303.88 s` 热跑 | **`296.88–298.42 s`（均值 `297.65 s`）** | **约 `1.17×`（省 `~50 s`）** |
+| **峰值显存 (VRAM)** | `11.77 GiB` | `11.77 GiB` | **`11.77 GiB`** | **零增加** |
+| **关键 ISA 反汇编实证** | VAE `968` `ds_bpermute` / Dense `48 B` Scratch & `6` `global_inv` | VAE `15` `ds_bpermute` / Dense `231 VGPR` | **VAE `15` `ds_bpermute` / Dense `230 VGPR`, `0 B` Scratch, `0` `global_inv`** | **零 VGPR Spill** |
 
 <details>
-<summary>🔍 <b>点此展开：详细改动拆解、严谨测量口径与回归说明（给开发者/维护者复核）</b></summary>
+<summary>🔍 <b>点此展开：5 个上游 PR 详细拆解、严谨测量口径与回归说明（给开发者/维护者复核）</b></summary>
 
-- **已提交的 3 个上游 PR**：
+- **已提交的 5 个上游 PR**：
   1. **[PR #1](https://github.com/jaseyou/tela-rocm/pull/1)**：`dense.cu` 零尺度 query 屏蔽 padding key 修复（`gfx12` / `gfx11` / 通用 F16）+ 配合 #2 调度变更的 `branch.cu` 打包切片 scratch 保护。
   2. **[PR #2](https://github.com/jaseyou/tela-rocm/pull/2)**：Clang 21 `alignas(...) __shared__` 语法兼容（`18/18` 跨架构编译通过：6 TUs × `gfx1100`/`gfx1200`/`gfx1030`）、ROCm 常规 LoRA 默认切原生 rocBLAS（保留 `TELA_BRANCH_FAST_TC=1` 回退开关）、`dense.cu` 8-wave LDS 投票（`global_inv: 6 → 0` 静态计数）与 K 预取标量化（`48 B → 0 B` private scratch）、`gfx12` INT8 WMMA `sched_barrier` 调度（`198 VGPR / 32 KiB LDS / 0 spill`）。
   3. **[PR #3](https://github.com/jaseyou/tela-rocm/pull/3)**：RDNA 4 (`gfx1200`/`gfx1201`) 原生 WMMA BF16 视频 VAE 注意力核（`ds_bpermute: 968 → 15` 静态计数、`4× global_store_b128`、`198 VGPR / 0 spill`），移植并加固自 [`renatofrlopes/tela-rocm`](https://github.com/renatofrlopes/tela-rocm) 的 `attend_dec_wmma`。
+  4. **[PR #4](https://github.com/jaseyou/tela-rocm/pull/4)**：`dense.cu` `gfx12` 内循环三项零损微架构优化（完整物理 KV tile 去 padding 检查模板特化 + 4 路 `tm0..tm3` 并行 `tile_max` 归约 + 跨 `nt` PV LDS 预取；独立 ABBA 微基准 Stage-2 **`1.0528×`** / Stage-1 **`1.0537×`**，全量输出 `634M` / `173M` BF16 元素与 24 组边界条件 `0 bit` 差异，`VGPR: 231 → 230`，`occupancy = 6`，4 架构汇编全过）。
+  5. **[PR #5](https://github.com/jaseyou/tela-rocm/pull/5)**：32 GB Windows WDDM 主机下全尾锁页超限时的 `2×32 MiB`（可 `32→16→8 MiB` 降档）小锁页中转池 + `RingFeeder` 异步 H2D 重叠方案，补齐多段批量空指针防护、半段锁页清理与 4 组 L0 单元测试，对非 H3 其他模型保持 `stream_uploader()` 零行为改动；消除所测 1080p 运行中的 `heap_evict(pinned_alloc_failed)` 与 `host_pin_pageable(low_host_ram)` 告警。
 - **测量与一致性口径**：
   - 上游 `366.17 s` 为冷启动实测（含 `18.20 s` Prompt 编码），`~348.0 s` 为扣除 Prompt 编码后的估算热跑基线。
-  - `301.21 s` / `304.98 s` 实测于 #3 最终 2 行 `q_row` 加载清理前的构建（最终编译二进制的 DiT 与 VAE ISA 计数器一致）。
-  - 两轮连续优化构建之间实测 `141/141` 帧逐像素一致（`MAE = 0.0`）；与上游基线的逐位等价性尚未建立（独立的 `124f` 同潜空间 VAE 解码对比实测相对上游 `MAE = 2.457`，画面干净无伪影）。
+  - PR #4（`299.98 s`）与 PR #5 两轮热跑（`296.88 s` / `298.42 s`）均相对 Round 1 (`#1+#2+#3`) 基线（`303.88 s`）实测 **`141/141` 帧逐像素完全一致（`MAE = 0.000000, MAX_DIFF = 0`）**；与上游 `9c98a1a` 基线的逐位等价性尚未建立（独立的 `124f` 同潜空间 VAE 解码对比实测相对上游 `MAE = 2.457`，无可见伪影）。
+  - 实机运行仅在 RX 9070 XT 16 GB + 32 GB RAM（Windows 11 / ROCm 7.2）验证；`gfx1200` / `gfx1100` / `gfx1030` 仅完成编译/汇编检查，未实测 Linux 与 CUDA。
 
 </details>
 
