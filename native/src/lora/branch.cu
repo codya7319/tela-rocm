@@ -97,8 +97,8 @@ lora_down_multi_kernel(DownArgs args) {
   const int gid = lane >> 2, t4 = lane & 3;
   const int num_k = (args.K + kBK - 1) / kBK;
 
-  __shared__ alignas(128) std::uint8_t sX[2][kBM * kBK * 2];
-  __shared__ alignas(128) std::uint8_t sA[2][MaxN * kBK * 2];
+  alignas(128) __shared__ std::uint8_t sX[2][kBM * kBK * 2];
+  alignas(128) __shared__ std::uint8_t sA[2][MaxN * kBK * 2];
 
   const std::uint64_t pf = l2::policy<l2::Evict::first>();
   const std::uint64_t pl = l2::policy<l2::Evict::last>();

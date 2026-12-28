@@ -176,7 +176,7 @@ gemv_i8_rdna_kernel(const std::int8_t* __restrict__ a_i8, const std::int8_t* __r
                     Gate gate, std::int32_t M, std::int32_t N, std::int32_t K) {
 #if defined(__gfx1201__) || defined(__gfx1200__) || defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1150__) || defined(__gfx1151__) || defined(__gfx1152__) || defined(__gfx1153__)
   constexpr std::int32_t kMaxSmemBytes = 24576;
-  __shared__ alignas(16) std::int8_t s_a[kMaxSmemBytes];
+  alignas(16) __shared__ std::int8_t s_a[kMaxSmemBytes];
 
   const std::int32_t tid = static_cast<std::int32_t>(threadIdx.x);
   const std::int32_t wave_id = tid >> 5;
@@ -258,7 +258,7 @@ dual_swiglu_gemv_i8_rdna_kernel(const std::int8_t* __restrict__ a_i8, const std:
                                 std::int32_t M, std::int32_t H, std::int32_t K) {
 #if defined(__gfx1201__) || defined(__gfx1200__) || defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1150__) || defined(__gfx1151__) || defined(__gfx1152__) || defined(__gfx1153__)
   constexpr std::int32_t kMaxSmemBytes = 24576;
-  __shared__ alignas(16) std::int8_t s_a[kMaxSmemBytes];
+  alignas(16) __shared__ std::int8_t s_a[kMaxSmemBytes];
 
   const std::int32_t tid = static_cast<std::int32_t>(threadIdx.x);
   const std::int32_t wave_id = tid >> 5;

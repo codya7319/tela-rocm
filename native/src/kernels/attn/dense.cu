@@ -973,7 +973,7 @@ __global__ void __launch_bounds__(256, 2)
 prepare_dense_bf16_rocm(Source src, const std::int32_t* __restrict__ order, int kv_rows, int tiles, int /*heads*/,
                         short* __restrict__ k_out, short* __restrict__ vt_out) {
   // 16 KiB 8-way XOR swizzled V^T staging: eliminates 32-way LDS bank conflicts and cuts stores 8x (32x16b -> 4x128b)
-  __shared__ alignas(128) uint4 sv_t[128][8];
+  alignas(128) __shared__ uint4 sv_t[128][8];
   const int tid = threadIdx.x;
   const int warp = tid >> 5;
   const int lane = tid & 31;
