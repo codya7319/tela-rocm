@@ -26,33 +26,44 @@
 ---
 
 > [!IMPORTANT]
-> **RDNA 4 (`gfx1201`) Kernel Optimization Fork by [`codya7319`](https://github.com/codya7319)** — Built on upstream [`jaseyou/tela-rocm`](https://github.com/jaseyou/tela-rocm) (`v0.6.1` / `9c98a1a`) with 6 verified kernel commits submitted upstream via [PR #1](https://github.com/jaseyou/tela-rocm/pull/1), [PR #2](https://github.com/jaseyou/tela-rocm/pull/2), and [PR #3](https://github.com/jaseyou/tela-rocm/pull/3).
+> ### 🚀 RX 9070 XT / RDNA 4 (`gfx1201`) 算子提速版 · by [`codya7319`](https://github.com/codya7319)
 >
-> **中文说明**：本分支（`rdna4-perf`）基于 [`jaseyou/tela-rocm`](https://github.com/jaseyou/tela-rocm) `v0.6.1`（`9c98a1a`），面向 **AMD RX 9070 XT (`gfx1201`) / ROCm 7.2** 整合了 6 项内核修复与性能优化（已拆分为 3 个 PR 提交上游）。源码与预编译包遵循 **[BUSL-1.1](LICENSE)** 协议（source-available）。
+> 基于 [`jaseyou/tela-rocm`](https://github.com/jaseyou/tela-rocm) `v0.6.1`（`9c98a1a`），针对 **AMD RDNA 4 (`gfx1201`) / ROCm 7.2** 做了 **4 项底层 GPU 算子优化 + 2 项内核边界修复**（已拆分为 [PR #1](https://github.com/jaseyou/tela-rocm/pull/1)、[PR #2](https://github.com/jaseyou/tela-rocm/pull/2)、[PR #3](https://github.com/jaseyou/tela-rocm/pull/3) 提交上游）：
+>
+> - ⚡ **视频 VAE 解码提速 `1.79×`**：实测 `43.51 s → 24.31 s`（单这一步直接省 **`19.20 秒`**，原生 RDNA 4 WMMA 替代模拟路径，`ds_bpermute: 968 → 15`）
+> - ⚡ **DiT 主推理实测省 `22.15 秒`**：实测 `276.61 s → 254.46 s`（常规 LoRA 切原生 rocBLAS + Dense 8-wave LDS 投票 `global_inv: 6 → 0` + 私有 Scratch `48 B → 0 B` + INT8 WMMA 调度优化）
+> - ⚡ **1080p 5.88 秒全流程压进 5 分钟**：热跑实测 **`301.21–304.98 s`**（相比估算暖跑基线 `~348 s` 提速约 **`1.14–1.16×`**，总省 **`~43–47 秒`**，峰值显存 **`11.77 GiB` 零增加**）
+> - 📦 **Windows `gfx1201` 替换包直接下载**：👉 **[v0.6.1-gfx1201-perf Release](https://github.com/codya7319/tela-rocm/releases/tag/v0.6.1-gfx1201-perf)**（RX 9070 / RX 9070 XT / R9700 覆盖 `bin/tela.exe` 与 `bin/tela.dll` 即可）
 
-### RDNA 4 (`gfx1201`) Benchmark / 实测对比
+### 📊 RX 9070 XT 16 GB (`gfx1201`) 实测对比 / Controlled Benchmark
 
-**Workload**: Windows 11 + AMD RX 9070 XT 16 GB (`gfx1201`) + ROCm 7.2 (Clang 21), `FL2VA INT8` + `Turbo v4 :branch`, `960×544 → 1920×1088`, `141f @ 24fps` (`5.88 s`), `6+2` steps, `--spark on --spark-warmup 0.35 --spark-topk 0.35`, `seed=20261232`:
+*测试任务：`1920×1088`、`141f @ 24fps` (`5.88 s`)、`FL2VA INT8` + `Turbo v4 :branch`、`6+2` 步、`--spark on --spark-warmup 0.35 --spark-topk 0.35`、`seed=20261232`（Windows 11 + ROCm 7.2 / Clang 21）*
 
-| Build | Measured DiT (`dit`) | Measured Video VAE | Total Wall Time | Peak VRAM |
-| :--- | :---: | :---: | :---: | :---: |
-| Upstream `jaseyou/tela-rocm` (`9c98a1a`) | `276.61 s` | `43.51 s` | `366.17 s` (measured cold, incl. `18.20 s` prompt encode; `~348.0 s` est. warm) | `11.77 GiB` |
-| **This Fork (`rdna4-perf`)** | **`254.46 s` (`-22.15 s`)** | **`24.31 s` (`1.79×`)** | **`301.21 s` / `304.98 s`** (measured warm; **`1.14–1.16×` est. speedup**) | **`11.77 GiB`** |
+| 指标 / Metric | 原版 `v0.6.1` (`9c98a1a`) | **本优化版 (`rdna4-perf`)** | **核心提升 / Gain** |
+| :--- | :---: | :---: | :---: |
+| **Video VAE 解码** | `43.51 s` | **`24.31 s`** | **`1.79×`（省 `19.20 s`）** |
+| **DiT 采样 (`dit`)** | `276.61 s` | **`254.46 s`** | **实测省 `22.15 s`** |
+| **全流程总耗时** | `366.17 s` 冷跑 (`~348 s` 估算热跑) | **`301.21–304.98 s`** 热跑 | **约 `1.14–1.16×`（省 `~43–47 s`）** |
+| **峰值显存 (VRAM)** | `11.77 GiB` | **`11.77 GiB`** | **零增加** |
+| **关键 ISA 反汇编实证** | VAE `968` `ds_bpermute` / Dense `48 B` Scratch & `6` `global_inv` | **VAE `15` `ds_bpermute` / Dense `0 B` Scratch & `0` `global_inv`** | **零 VGPR Spill** |
 
-*Measurement & parity notes*:
-- `301.21 s` / `304.98 s` were recorded on the pre-final-cleanup build prior to the 2-line `q_row` load cleanup in #3 (all DiT kernels and final compiled VAE ISA counters are unchanged).
-- `141/141` frames were pixel-identical (`MAE = 0.0, MAX_DIFF = 0`) between those two successive optimized builds. Bitwise equivalence to upstream `9c98a1a` has not been established (a separate `124f` same-latent VAE decode test measured `MAE = 2.457` vs upstream with clean visual output).
+<details>
+<summary>🔍 <b>点此展开：详细改动拆解、严谨测量口径与回归说明（给开发者/维护者复核）</b></summary>
 
-**Included Upstream PRs:**
-1. **[PR #1](https://github.com/jaseyou/tela-rocm/pull/1)** — `dense.cu` zero-scale query padding mask fix (`gfx12` / `gfx11` / generic F16) + preventive `branch.cu` packed `branch_slices()` scratch allocation protection ahead of #2.
-2. **[PR #2](https://github.com/jaseyou/tela-rocm/pull/2)** — Clang 21 `alignas(...) __shared__` build fix (`18/18` cross-arch compile PASS across 6 TUs × 3 archs `gfx1100`/`gfx1200`/`gfx1030`), default native rocBLAS for ROCm regular LoRA branches (`TELA_BRANCH_FAST_TC=1` opt-in retained), `dense.cu` 8-wave LDS voting (`global_inv: 6 → 0` static count) & scalar K-prefetch (`48 B → 0 B` private scratch, `0` VGPR spills), and `gfx12` INT8 WMMA `sched_barrier` scheduling (`198 VGPR`, `32 KiB LDS`, `0` spills).
-3. **[PR #3](https://github.com/jaseyou/tela-rocm/pull/3)** — Hardened RDNA 4 (`gfx1200`/`gfx1201`) native WMMA BF16 video VAE decoder attention (`ds_bpermute: 968 → 15` static count, `4× global_store_b128`, `198 VGPR`, `0` spills, `-19.20 s`), adapted from `attend_dec_wmma` in [`renatofrlopes/tela-rocm`](https://github.com/renatofrlopes/tela-rocm).
+- **已提交的 3 个上游 PR**：
+  1. **[PR #1](https://github.com/jaseyou/tela-rocm/pull/1)**：`dense.cu` 零尺度 query 屏蔽 padding key 修复（`gfx12` / `gfx11` / 通用 F16）+ 配合 #2 调度变更的 `branch.cu` 打包切片 scratch 保护。
+  2. **[PR #2](https://github.com/jaseyou/tela-rocm/pull/2)**：Clang 21 `alignas(...) __shared__` 语法兼容（`18/18` 跨架构编译通过：6 TUs × `gfx1100`/`gfx1200`/`gfx1030`）、ROCm 常规 LoRA 默认切原生 rocBLAS（保留 `TELA_BRANCH_FAST_TC=1` 回退开关）、`dense.cu` 8-wave LDS 投票（`global_inv: 6 → 0` 静态计数）与 K 预取标量化（`48 B → 0 B` private scratch）、`gfx12` INT8 WMMA `sched_barrier` 调度（`198 VGPR / 32 KiB LDS / 0 spill`）。
+  3. **[PR #3](https://github.com/jaseyou/tela-rocm/pull/3)**：RDNA 4 (`gfx1200`/`gfx1201`) 原生 WMMA BF16 视频 VAE 注意力核（`ds_bpermute: 968 → 15` 静态计数、`4× global_store_b128`、`198 VGPR / 0 spill`），移植并加固自 [`renatofrlopes/tela-rocm`](https://github.com/renatofrlopes/tela-rocm) 的 `attend_dec_wmma`。
+- **测量与一致性口径**：
+  - 上游 `366.17 s` 为冷启动实测（含 `18.20 s` Prompt 编码），`~348.0 s` 为扣除 Prompt 编码后的估算热跑基线。
+  - `301.21 s` / `304.98 s` 实测于 #3 最终 2 行 `q_row` 加载清理前的构建（最终编译二进制的 DiT 与 VAE ISA 计数器一致）。
+  - 两轮连续优化构建之间实测 `141/141` 帧逐像素一致（`MAE = 0.0`）；与上游基线的逐位等价性尚未建立（独立的 `124f` 同潜空间 VAE 解码对比实测相对上游 `MAE = 2.457`，画面干净无伪影）。
 
-**Acknowledgments & License / 鸣谢与协议:**
-- **[jaseyou/tela-rocm](https://github.com/jaseyou/tela-rocm)** — Upstream ROCm/HIP community port (`9c98a1a`).
-- **[renatofrlopes/tela-rocm](https://github.com/renatofrlopes/tela-rocm)** (formerly `tela-amd`) — AMD/Windows port and original `attend_dec_wmma` RDNA 4 VAE WMMA kernel reference.
-- **[sfumato-ai/tela](https://github.com/sfumato-ai/tela)** — Original Tela project by ScrapeGraphAI Inc. (d/b/a Sfumato AI).
-- Source-available under **Business Source License 1.1 (BUSL-1.1)** (converts to Apache-2.0 on `2030-12-07`; see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)). Model weights are not included.
+</details>
+
+**🙏 Acknowledgments & License / 鸣谢与协议：**
+- **[jaseyou/tela-rocm](https://github.com/jaseyou/tela-rocm)**（上游 ROCm/HIP 社区移植版 `9c98a1a`） · **[renatofrlopes/tela-rocm](https://github.com/renatofrlopes/tela-rocm)**（原 `tela-amd`，`attend_dec_wmma` 原型参考） · **[sfumato-ai/tela](https://github.com/sfumato-ai/tela)**（ScrapeGraphAI Inc. / Sfumato AI 原版）
+- 遵循 **Business Source License 1.1 ([BUSL-1.1](LICENSE))**（source-available，2030-12-07 转 Apache-2.0；见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)）。本仓库与 Release 不含任何模型权重。
 
 ---
 <a id="english"></a>
