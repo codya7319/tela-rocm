@@ -26,29 +26,33 @@
 ---
 
 > [!IMPORTANT]
-> **RDNA 4 (`gfx1201`) Operator Optimization Fork by [`codya7319`](https://github.com/codya7319)** — Built on upstream [`jaseyou/tela-rocm`](https://github.com/jaseyou/tela-rocm) (`v0.6.1` / `9c98a1a`) with all 6 verified kernel commits submitted upstream via [PR #1](https://github.com/jaseyou/tela-rocm/pull/1), [PR #2](https://github.com/jaseyou/tela-rocm/pull/2), and [PR #3](https://github.com/jaseyou/tela-rocm/pull/3).
+> **RDNA 4 (`gfx1201`) Kernel Optimization Fork by [`codya7319`](https://github.com/codya7319)** — Built on upstream [`jaseyou/tela-rocm`](https://github.com/jaseyou/tela-rocm) (`v0.6.1` / `9c98a1a`) with 6 verified kernel commits submitted upstream via [PR #1](https://github.com/jaseyou/tela-rocm/pull/1), [PR #2](https://github.com/jaseyou/tela-rocm/pull/2), and [PR #3](https://github.com/jaseyou/tela-rocm/pull/3).
 >
-> **中文说明**：本分支（`rdna4-perf`）在 [`jaseyou/tela-rocm`](https://github.com/jaseyou/tela-rocm) `v0.6.1`（`9c98a1a`）基础上整合了 6 项面向 **AMD RX 9070 XT (`gfx1201`) / ROCm 7.2** 的算子修复与无损提速优化（均已拆分为 3 个干净 PR 提交上游）。所有源码与预编译包严格遵循 **[BUSL-1.1](LICENSE)** 协议。
+> **中文说明**：本分支（`rdna4-perf`）基于 [`jaseyou/tela-rocm`](https://github.com/jaseyou/tela-rocm) `v0.6.1`（`9c98a1a`），面向 **AMD RX 9070 XT (`gfx1201`) / ROCm 7.2** 整合了 6 项内核修复与性能优化（已拆分为 3 个 PR 提交上游）。源码与预编译包遵循 **[BUSL-1.1](LICENSE)** 协议（source-available）。
 
-### RDNA 4 (`gfx1201`) Controlled Benchmark / 同条件严格对比
+### RDNA 4 (`gfx1201`) Benchmark / 实测对比
 
-**Test setup**: Windows 11 + AMD RX 9070 XT 16 GB (`gfx1201`) + ROCm 7.2 (Clang 21), identical `FL2VA INT8` checkpoint, `Turbo v4 :branch`, `960×544 → 1920×1088`, `141f @ 24fps` (`5.88 s`), `6+2` steps, `--spark on --spark-warmup 0.35 --spark-topk 0.35`, `seed=20261232`:
+**Workload**: Windows 11 + AMD RX 9070 XT 16 GB (`gfx1201`) + ROCm 7.2 (Clang 21), `FL2VA INT8` + `Turbo v4 :branch`, `960×544 → 1920×1088`, `141f @ 24fps` (`5.88 s`), `6+2` steps, `--spark on --spark-warmup 0.35 --spark-topk 0.35`, `seed=20261232`:
 
-| Build | Total (Warm / Cold) | DiT | Video VAE Decode | Peak VRAM | Parity |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| Upstream `jaseyou/tela-rocm` (`9c98a1a`) | `~348 s` / `366.2 s` | `276.8 s` | `43.5 s` | `11.77 GiB` | baseline |
-| **This Fork (`rdna4-perf`)** | **`301–305 s` / `~321 s` (`+14% ~ 15%`)** | **`251–254.5 s`** | **`24.3 s` (`1.79×`)** | **`11.77 GiB`** | **`141/141` frames `MAE = 0.0`** |
+| Build | Measured DiT (`dit`) | Measured Video VAE | Total Wall Time | Peak VRAM |
+| :--- | :---: | :---: | :---: | :---: |
+| Upstream `jaseyou/tela-rocm` (`9c98a1a`) | `276.61 s` | `43.51 s` | `366.17 s` (measured cold, incl. `18.20 s` prompt encode; `~348.0 s` est. warm) | `11.77 GiB` |
+| **This Fork (`rdna4-perf`)** | **`254.46 s` (`-22.15 s`)** | **`24.31 s` (`1.79×`)** | **`301.21 s` / `304.98 s`** (measured warm; **`1.14–1.16×` est. speedup**) | **`11.77 GiB`** |
 
-**Included Upstream PRs (6 files, `+332 / -53` lines):**
-1. **[PR #1](https://github.com/jaseyou/tela-rocm/pull/1)** — `dense.cu` zero-scale query padding mask fix (`gfx12` / `gfx11` / generic F16) + `branch.cu` packed `branch_slices()` scratch allocation protection.
-2. **[PR #2](https://github.com/jaseyou/tela-rocm/pull/2)** — Clang 21 `alignas(...) __shared__` build fix (5 files, `18/18` cross-arch compile PASS across `gfx1100`/`gfx1200`/`gfx1030`), default native rocBLAS for ROCm regular LoRA branches (`-24.8 s`, `TELA_BRANCH_FAST_TC=1` opt-in retained), `dense.cu` 8-wave LDS voting (`global_inv: 3 → 0`) & scalar K-prefetch (`48 B Scratch → 0 B`, `0 spill`), and `gfx12` INT8 WMMA `sched_barrier` scheduling (`198 VGPR`, `32 KiB LDS`, `0 spill`).
-3. **[PR #3](https://github.com/jaseyou/tela-rocm/pull/3)** — Hardened RDNA 4 (`gfx1200`/`gfx1201`) native WMMA BF16 video VAE decoder attention (`ds_bpermute: 968 → 15`, `4× global_store_b128`, `198 VGPR`, `0 spill`, zero strict-aliasing UB, `-19.2 s`).
+*Measurement & parity notes*:
+- `301.21 s` / `304.98 s` were recorded on the pre-final-cleanup build prior to the 2-line `q_row` load cleanup in #3 (all DiT kernels and final compiled VAE ISA counters are unchanged).
+- `141/141` frames were pixel-identical (`MAE = 0.0, MAX_DIFF = 0`) between those two successive optimized builds. Bitwise equivalence to upstream `9c98a1a` has not been established (a separate `124f` same-latent VAE decode test measured `MAE = 2.457` vs upstream with clean visual output).
+
+**Included Upstream PRs:**
+1. **[PR #1](https://github.com/jaseyou/tela-rocm/pull/1)** — `dense.cu` zero-scale query padding mask fix (`gfx12` / `gfx11` / generic F16) + preventive `branch.cu` packed `branch_slices()` scratch allocation protection ahead of #2.
+2. **[PR #2](https://github.com/jaseyou/tela-rocm/pull/2)** — Clang 21 `alignas(...) __shared__` build fix (`18/18` cross-arch compile PASS across 6 TUs × 3 archs `gfx1100`/`gfx1200`/`gfx1030`), default native rocBLAS for ROCm regular LoRA branches (`TELA_BRANCH_FAST_TC=1` opt-in retained), `dense.cu` 8-wave LDS voting (`global_inv: 6 → 0` static count) & scalar K-prefetch (`48 B → 0 B` private scratch, `0` VGPR spills), and `gfx12` INT8 WMMA `sched_barrier` scheduling (`198 VGPR`, `32 KiB LDS`, `0` spills).
+3. **[PR #3](https://github.com/jaseyou/tela-rocm/pull/3)** — Hardened RDNA 4 (`gfx1200`/`gfx1201`) native WMMA BF16 video VAE decoder attention (`ds_bpermute: 968 → 15` static count, `4× global_store_b128`, `198 VGPR`, `0` spills, `-19.20 s`), adapted from `attend_dec_wmma` in [`renatofrlopes/tela-rocm`](https://github.com/renatofrlopes/tela-rocm).
 
 **Acknowledgments & License / 鸣谢与协议:**
 - **[jaseyou/tela-rocm](https://github.com/jaseyou/tela-rocm)** — Upstream ROCm/HIP community port (`9c98a1a`).
-- **[renatofrlopes/tela-amd](https://github.com/renatofrlopes/tela-amd)** — AMD/Windows port and original `attend_dec_wmma_bf16_gfx12` RDNA 4 VAE WMMA kernel reference.
+- **[renatofrlopes/tela-rocm](https://github.com/renatofrlopes/tela-rocm)** (formerly `tela-amd`) — AMD/Windows port and original `attend_dec_wmma` RDNA 4 VAE WMMA kernel reference.
 - **[sfumato-ai/tela](https://github.com/sfumato-ai/tela)** — Original Tela project by ScrapeGraphAI Inc. (d/b/a Sfumato AI).
-- Source-available under **Business Source License 1.1** (converts to Apache-2.0 on `2030-12-07`; see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)). Model weights are not included.
+- Source-available under **Business Source License 1.1 (BUSL-1.1)** (converts to Apache-2.0 on `2030-12-07`; see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)). Model weights are not included.
 
 ---
 <a id="english"></a>
@@ -56,7 +60,7 @@
 ## English
 
 > [!NOTE]
-> **Unofficial Community Port & Licensing:** `tela-rocm` is an independent community AMD ROCm / HIP port tracking upstream [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela) **`v0.5.23`**, extended with native `Qwen-Image 2.1` and `Krea 2` image engines, zero-NCCL `MiniMax-H3 DiT TP=2`, `PrefixStream` zero-NFE anti-burn, and `Tela-Bridge` 40 Hz latent chaining. All upstream source code and this fork remain licensed under **[BUSL-1.1](LICENSE)** (free for personal, academic, evaluation, and commercial use under `$1M` revenue/funding; see [ENTERPRISE.md](ENTERPRISE.md) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)).
+> **Unofficial Community Port & Licensing:** `tela-rocm` is an independent community AMD ROCm / HIP port tracking upstream [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela) **`v0.6.1`**, extended with native `Qwen-Image 2.1` and `Krea 2` image engines, zero-NCCL `MiniMax-H3 DiT TP=2`, `PrefixStream` zero-NFE anti-burn, and `Tela-Bridge` 40 Hz latent chaining. All upstream source code and this fork remain licensed under **[BUSL-1.1](LICENSE)** (free for personal, academic, evaluation, and commercial use under `$1M` revenue/funding; see [ENTERPRISE.md](ENTERPRISE.md) and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)).
 
 ### Highlights of the ROCm `v0.6.1` Port
 
@@ -470,7 +474,7 @@ All 7 workflows below were verified end-to-end on `R9700 (gfx1201)` using the 8-
 ## 简体中文
 
 > [!NOTE]
-> **社区移植与许可说明：** `tela-rocm` 是基于上游 [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela) **`v0.5.23`** 的独立社区 AMD ROCm / HIP 移植版本，并在此基础上原生扩展了 `Qwen-Image 2.1` 与 `Krea 2` 两套图像推理引擎、零 NCCL `MiniMax-H3 DiT TP=2` 双卡协同、`PrefixStream` 零 NFE 防烧糊以及 `Tela-Bridge` 40 Hz 潜空间续接。本仓库完整沿用上游 **[BUSL-1.1](LICENSE)** 开源商业许可协议（个人、学术、评估以及营收/融资低于 100 万美元的商业使用免费；商业授权与第三方声明见 [ENTERPRISE.md](ENTERPRISE.md) 与 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)）。本仓库仅面向 Linux + AMD ROCm 源码构建，已移除上游 Windows / NVIDIA CUDA 安装脚本与 CI/Release 工作流。
+> **社区移植与许可说明：** `tela-rocm` 是基于上游 [`sfumato-ai/tela`](https://github.com/sfumato-ai/tela) **`v0.6.1`** 的独立社区 AMD ROCm / HIP 移植版本，并在此基础上原生扩展了 `Qwen-Image 2.1` 与 `Krea 2` 两套图像推理引擎、零 NCCL `MiniMax-H3 DiT TP=2` 双卡协同、`PrefixStream` 零 NFE 防烧糊以及 `Tela-Bridge` 40 Hz 潜空间续接。本仓库完整沿用上游 **[BUSL-1.1](LICENSE)** 开源商业许可协议（个人、学术、评估以及营收/融资低于 100 万美元的商业使用免费；商业授权与第三方声明见 [ENTERPRISE.md](ENTERPRISE.md) 与 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)）。本仓库仅面向 Linux + AMD ROCm 源码构建，已移除上游 Windows / NVIDIA CUDA 安装脚本与 CI/Release 工作流。
 
 ### 本次 ROCm `v0.6.1` 移植核心特性
 
