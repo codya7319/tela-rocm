@@ -718,16 +718,27 @@ __global__ void __launch_bounds__(256, 3) attend_dense_rocm_gfx12(const Params p
       __builtin_amdgcn_sched_barrier(0);
       if (kk + 1 < 8) { kb0 = n0; kb1 = n1; kb2 = n2; kb3 = n3; }
     }
+    // prepare_dense and dense_pad_last_tile_kernel only pad the physical last KV tile.
+    // A valid zero key has bias -0.f and must participate even when q_sc is zero.
+    auto score_tile = [&]<bool CheckPadding>() {
+      float tm0 = -1e38f, tm1 = -1e38f, tm2 = -1e38f, tm3 = -1e38f;
 #pragma unroll
-    for (int i = 0; i < 8; ++i) {
-      const float2 k0s = sm.k.ks[0 * 16 + k_hi * 8 + i];
-      const float2 k1s = sm.k.ks[1 * 16 + k_hi * 8 + i];
-      const float2 k2s = sm.k.ks[2 * 16 + k_hi * 8 + i];
-      const float2 k3s = sm.k.ks[3 * 16 + k_hi * 8 + i];
-      sc0[i] = (k0s.x == 0.f && k0s.y < 0.f) ? -3e38f : fmaf(__int_as_float(int(unsigned(a0[i]) + 0x4B400000u)), k0s.x, k0s.y) * q_sc; tile_max = rocm_dense_fmax(tile_max, sc0[i]);
-      sc1[i] = (k1s.x == 0.f && k1s.y < 0.f) ? -3e38f : fmaf(__int_as_float(int(unsigned(a1[i]) + 0x4B400000u)), k1s.x, k1s.y) * q_sc; tile_max = rocm_dense_fmax(tile_max, sc1[i]);
-      sc2[i] = (k2s.x == 0.f && k2s.y < 0.f) ? -3e38f : fmaf(__int_as_float(int(unsigned(a2[i]) + 0x4B400000u)), k2s.x, k2s.y) * q_sc; tile_max = rocm_dense_fmax(tile_max, sc2[i]);
-      sc3[i] = (k3s.x == 0.f && k3s.y < 0.f) ? -3e38f : fmaf(__int_as_float(int(unsigned(a3[i]) + 0x4B400000u)), k3s.x, k3s.y) * q_sc; tile_max = rocm_dense_fmax(tile_max, sc3[i]);
+      for (int i = 0; i < 8; ++i) {
+        const float2 k0s = sm.k.ks[0 * 16 + k_hi * 8 + i];
+        const float2 k1s = sm.k.ks[1 * 16 + k_hi * 8 + i];
+        const float2 k2s = sm.k.ks[2 * 16 + k_hi * 8 + i];
+        const float2 k3s = sm.k.ks[3 * 16 + k_hi * 8 + i];
+        sc0[i] = (CheckPadding && k0s.x == 0.f && k0s.y < 0.f) ? -3e38f : fmaf(__int_as_float(int(unsigned(a0[i]) + 0x4B400000u)), k0s.x, k0s.y) * q_sc; tm0 = rocm_dense_fmax(tm0, sc0[i]);
+        sc1[i] = (CheckPadding && k1s.x == 0.f && k1s.y < 0.f) ? -3e38f : fmaf(__int_as_float(int(unsigned(a1[i]) + 0x4B400000u)), k1s.x, k1s.y) * q_sc; tm1 = rocm_dense_fmax(tm1, sc1[i]);
+        sc2[i] = (CheckPadding && k2s.x == 0.f && k2s.y < 0.f) ? -3e38f : fmaf(__int_as_float(int(unsigned(a2[i]) + 0x4B400000u)), k2s.x, k2s.y) * q_sc; tm2 = rocm_dense_fmax(tm2, sc2[i]);
+        sc3[i] = (CheckPadding && k3s.x == 0.f && k3s.y < 0.f) ? -3e38f : fmaf(__int_as_float(int(unsigned(a3[i]) + 0x4B400000u)), k3s.x, k3s.y) * q_sc; tm3 = rocm_dense_fmax(tm3, sc3[i]);
+      }
+      tile_max = rocm_dense_fmax(rocm_dense_fmax(tm0, tm1), rocm_dense_fmax(tm2, tm3));
+    };
+    if (tile_id + 1 == p.tiles) {
+      score_tile.template operator()<true>();
+    } else {
+      score_tile.template operator()<false>();
     }
 #else
     rocm_int8v a0 = {0,0,0,0,0,0,0,0}, a1 = {0,0,0,0,0,0,0,0}, a2 = {0,0,0,0,0,0,0,0}, a3 = {0,0,0,0,0,0,0,0};
@@ -846,24 +857,27 @@ __global__ void __launch_bounds__(256, 3) attend_dense_rocm_gfx12(const Params p
 
       if (warp_active) {
 #if defined(__gfx1201__) || defined(__gfx1200__)
-        auto do_pv = [&](int nt, const rocm_half8& pf) {
-          rocm_half8 vb0 = *reinterpret_cast<const rocm_half8*>(&sm.v_t[nt][rocm_dense_v_swiz_d(0 * 16 + m_idx)][k_hi * 8]);
-          rocm_half8 vb1 = *reinterpret_cast<const rocm_half8*>(&sm.v_t[nt][rocm_dense_v_swiz_d(1 * 16 + m_idx)][k_hi * 8]);
-#pragma unroll
-          for (int dp = 0; dp < 8; dp += 2) {
-            rocm_half8 n0, n1;
-            if (dp + 2 < 8) {
-              n0 = *reinterpret_cast<const rocm_half8*>(&sm.v_t[nt][rocm_dense_v_swiz_d((dp + 2) * 16 + m_idx)][k_hi * 8]);
-              n1 = *reinterpret_cast<const rocm_half8*>(&sm.v_t[nt][rocm_dense_v_swiz_d((dp + 3) * 16 + m_idx)][k_hi * 8]);
-            }
-            __builtin_amdgcn_sched_barrier(0);
-            o_acc[dp + 0] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(vb0, pf, o_acc[dp + 0]);
-            o_acc[dp + 1] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(vb1, pf, o_acc[dp + 1]);
-            __builtin_amdgcn_sched_barrier(0);
-            if (dp + 2 < 8) { vb0 = n0; vb1 = n1; }
-          }
+        // Carry two V fragments across nt boundaries, preserving PV accumulation order.
+        auto read_v = [&](int idx) {
+          const int d = rocm_dense_v_swiz_d((idx % 8) * 16 + m_idx);
+          return *reinterpret_cast<const rocm_half8*>(&sm.v_t[idx / 8][d][k_hi * 8]);
         };
-        do_pv(0, p0); do_pv(1, p1); do_pv(2, p2); do_pv(3, p3);
+        rocm_half8 vb0 = read_v(0), vb1 = read_v(1);
+#pragma unroll
+        for (int idx = 0; idx < 32; idx += 2) {
+          const int dp = idx % 8;
+          const rocm_half8 pf = idx < 8 ? p0 : idx < 16 ? p1 : idx < 24 ? p2 : p3;
+          rocm_half8 n0, n1;
+          if (idx + 2 < 32) {
+            n0 = read_v(idx + 2);
+            n1 = read_v(idx + 3);
+          }
+          __builtin_amdgcn_sched_barrier(0);
+          o_acc[dp] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(vb0, pf, o_acc[dp]);
+          o_acc[dp + 1] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32_gfx12(vb1, pf, o_acc[dp + 1]);
+          __builtin_amdgcn_sched_barrier(0);
+          if (idx + 2 < 32) { vb0 = n0; vb1 = n1; }
+        }
 #else
         auto do_pv11 = [&](int nt, const rocm_half8& w_loc) {
           std::uint32_t loc_u[4], peer_u[4];
