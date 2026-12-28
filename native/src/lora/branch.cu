@@ -19,6 +19,7 @@
 #include <climits>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 
@@ -747,7 +748,15 @@ BranchLayout plan(std::span<const Factors> factors, int rows, int cols, linear::
     }
   }
   if (l.mid_cols == 0) return l;
+#if defined(TELA_ROCM)
+  static const bool allow_fast_tc = []() noexcept {
+    const char* v = std::getenv("TELA_BRANCH_FAST_TC");
+    return v && v[0] == '1';
+  }();
+  l.fast_tc = allow_fast_tc && !has_kron && all_r8;
+#else
   l.fast_tc = !has_kron && all_r8;
+#endif
   if (l.fast_tc) {
     for_each_slice_batch(factors, [&](const Factors* const*, int, int batch_rank) {
       const int strip = fast_strip_rows(rows, batch_rank);
