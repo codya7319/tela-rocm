@@ -770,7 +770,7 @@ LatentUpscalerSpec parse_latent_upscaler_spec(std::string_view key, std::string_
   if (head == "none" || head == "off") spec.same_size = true;
   else spec.checkpoint = parse::path_from_utf8(head_raw);
   bool has_split_steps = false, has_split_sigma = false, has_denoise = false, has_scale = false, has_size = false;
-  bool has_steps = false;
+  bool has_steps = false, has_knots = false;
 
   for (std::size_t i = 1; i < tokens.size(); ++i) {
     const std::string_view tok = tokens[i];
@@ -854,19 +854,36 @@ LatentUpscalerSpec parse_latent_upscaler_spec(std::string_view key, std::string_
       const float w = number<float>(key, value, mv);
       if (!(w >= 0.f && w <= 1.f)) fail(key, value, "spark-warmup must be in [0, 1]");
       spec.stage2_spark_warmup = w;
+    } else if (mk == "knots") {
+      if (has_knots) fail(key, value, "duplicate knots modifier");
+      auto knots = parse_knots(key, mv);
+      if (knots.size() > static_cast<std::size_t>(k_max_stage_steps) + 1)
+        fail(key, value, "stage-2 knots exceed 1000 sampling steps");
+      if (!(knots.front() > 0.f)) fail(key, value, "stage-2 knots must start > 0");
+      if (knots.back() != 0.f) fail(key, value, "stage-2 refine knots must end at sigma 0");
+      spec.stage2_knots = std::move(knots);
+      has_knots = true;
     } else {
-      fail(key, value, "unknown modifier '" + mk + "' (expected split, denoise, steps, size, sampler, or spark-warmup)");
+      fail(key, value, "unknown modifier '" + mk + "' (expected split, denoise, steps, knots, size, sampler, or spark-warmup)");
     }
   }
   if (has_split_steps && has_denoise) fail(key, value, "cannot combine :<S1>+<S2> with :denoise=<d>");
   if (has_split_steps && has_steps) fail(key, value, "cannot combine :<S1>+<S2> with :steps=<n>");
+  if (has_split_steps && has_knots) fail(key, value, "cannot combine :<S1>+<S2> with :knots=<...>");
+  if (has_denoise && has_knots) fail(key, value, "cannot combine :denoise=<d> with :knots=<...>");
+  if (has_steps && has_knots) fail(key, value, "cannot combine :steps=<n> with :knots=<...>");
   if (has_split_sigma && !has_split_steps) fail(key, value, ":split=<sigma> requires :<S1>+<S2>");
-  if (spec.same_size && !has_denoise)
-    fail(key, value, "same-size refine needs :denoise=<d> (e.g. --latent-upscaler none:denoise=0.3)");
+  if (spec.same_size && !has_denoise && !has_knots)
+    fail(key, value, "same-size refine needs :denoise=<d> or :knots=<...> (e.g. --latent-upscaler none:denoise=0.3)");
   if (has_steps && !has_denoise && spec.refine_steps != 1 && spec.refine_steps != 2)
     fail(key, value, "steps must be 1 or 2 unless :denoise=<d> selects the refine pass");
+  if (has_knots) {
+    spec.denoise = spec.stage2_knots.front();
+    if (spec.stage2_knots.front() == 1.f)
+      warn("latent_upscaler", "stage-2 starts at sigma 1; unlocked video initialization discards the stage-1 latent");
+  }
   if (has_split_steps) spec.mode = LatentUpscaleMode::split;
-  else if (has_denoise) spec.mode = LatentUpscaleMode::refine;
+  else if (has_denoise || has_knots) spec.mode = LatentUpscaleMode::refine;
   else spec.mode = LatentUpscaleMode::upscale_only;
   if (spec.stage2_sampler && spec.mode == LatentUpscaleMode::upscale_only)
     fail(key, value,

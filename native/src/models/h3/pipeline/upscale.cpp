@@ -249,6 +249,10 @@ void resolve_latent_upscaler_mode(model::LatentUpscalerSpec& spec, bool has_spat
       throw engine::ValidationError(
           "latent-upscaler: TaoMate-RefVSR upsampler cannot be combined with :<S1>+<S2> split mode",
           "latent-upscaler");
+    if (!spec.stage2_knots.empty())
+      throw engine::ValidationError(
+          "latent-upscaler: TaoMate-RefVSR upsampler cannot be combined with explicit :knots=<...>",
+          "latent-upscaler");
     if (spec.refine_steps > 2)
       throw engine::ValidationError(
           std::format("latent-upscaler: TaoMate-RefVSR upsampler only supports :steps=1 or :steps=2, got :steps={}",
@@ -294,9 +298,10 @@ void check_latent_upscaler_guards(const model::Options& parsed, const engine::Op
         "latent-upscaler: --canvas/--mask needs a two-stage mode (:<S1>+<S2> or :denoise=<d>), a media --canvas and "
         "a --mask (or a TaoMate-RefVSR upsampler with --canvas and no --mask)",
         "latent-upscaler");
-  if (lu.active() && lu.mode != model::LatentUpscaleMode::upscale_only && !parsed.controlnet.empty())
+  if (lu.active() && lu.mode != model::LatentUpscaleMode::upscale_only &&
+      lu.mode != model::LatentUpscaleMode::refine && !parsed.controlnet.empty())
     throw engine::ValidationError(
-        "latent-upscaler: two-stage split/refine mode cannot be combined with --controlnet (use upscale-only :x2)",
+        "latent-upscaler: two-stage split/refvsr mode cannot be combined with --controlnet (use :denoise=<d> refine or upscale-only :x2)",
         "controlnet");
   const bool has_knots = has_explicit_knot_list(parsed);
   if (lu.active() && lu.mode == model::LatentUpscaleMode::split) {
@@ -365,8 +370,10 @@ TwoStagePlan plan_two_stage_schedule(const model::Options& opts, const model::St
   }
   if (spec.mode == model::LatentUpscaleMode::refine) {
     p.stage1_knots = opts.pack.knots;
-    p.stage2_knots =
-        engine::inpaint::denoise_sigmas(opts.pack.knots, spec.denoise, opts.pack.shift_video, spec.refine_steps);
+    p.stage2_knots = !spec.stage2_knots.empty()
+                         ? spec.stage2_knots
+                         : engine::inpaint::denoise_sigmas(opts.pack.knots, spec.denoise, opts.pack.shift_video,
+                                                           spec.refine_steps);
     p.stage1_steps = count_nfes(opts.pack.sampler, p.stage1_knots);
     p.stage2_steps = count_nfes(spec.stage2_sampler.value_or(opts.pack.sampler), p.stage2_knots);
     p.split_sigma = p.stage2_knots.front();
@@ -425,6 +432,29 @@ std::vector<engine::ProgressBand> planned_two_stage_bands(const TwoStagePlan& pl
   return engine::compute_progress_bands(std::array<double, 2>{w1, w2});
 }
 
+namespace {
+
+void check_stage2_compat(const model::Options& opts, const engine::Geometry& g2, const engine::WindowPlan& wplan2,
+                         const engine::PackSettings& pack2, const tela_inputs& eff2, int steps2) {
+  engine::check_render_compat(
+      g2, wplan2,
+      {.has_dwd_adapter = !opts.dwd_adapter.empty(),
+       .cfg_scale = eff2.cfg_scale,
+       .prompt_neg = eff2.prompt_neg ? std::string_view(eff2.prompt_neg) : std::string_view{},
+       .keyframe_until = pack2.keyframe_until,
+       .ref_tokens_mode = opts.codec_opsd.mode,
+       .has_ref_mask = !opts.codec_opsd.ref_mask.empty(),
+       .audio_mode = pack2.audio_mode,
+       .audio_window = pack2.audio_window,
+       .sampler = pack2.sampler,
+       .window_blend = opts.window_blend,
+       .steps = steps2,
+       .has_guidance = !pack2.guidance.is_default(),
+       .guide_clips = opts.guide_clips});
+}
+
+}  // namespace
+
 void check_two_stage_upfront(const model::Options& opts, const model::Model& model, RenderState& s) {
   if (std::any_of(opts.guide_clips.begin(), opts.guide_clips.end(), [](const engine::GuideClipSpec& gc) {
         return gc.mode == engine::AnchorMode::mask;
@@ -478,22 +508,9 @@ void check_two_stage_upfront(const model::Options& opts, const model::Model& mod
   const int steps2 = std::max(1, int(pack2.knots.size()) - 1);
   const plan::Settings attn2 = stage2_attention(opts, s.eff_attn);
   const engine::WindowPlan wplan2 = plan_h3_windows(opts, model, g2, s.refmod_blocks, attn2, steps2,
-                                                    eff2.cfg_scale, !opts.dwd_adapter.empty());
+                                                    eff2.cfg_scale, !opts.dwd_adapter.empty(), false);
   s.two_stage.stage2_windows = wplan2.is_windowed() ? int(wplan2.windows.size()) : 1;
-  engine::check_render_compat(
-      g2, wplan2,
-      {.has_dwd_adapter = !opts.dwd_adapter.empty(),
-       .cfg_scale = eff2.cfg_scale,
-       .prompt_neg = eff2.prompt_neg ? std::string_view(eff2.prompt_neg) : std::string_view{},
-       .keyframe_until = pack2.keyframe_until,
-       .ref_tokens_mode = opts.codec_opsd.mode,
-       .has_ref_mask = !opts.codec_opsd.ref_mask.empty(),
-       .audio_mode = pack2.audio_mode,
-       .audio_window = pack2.audio_window,
-       .sampler = pack2.sampler,
-       .window_blend = opts.window_blend,
-       .steps = steps2,
-       .guide_clips = opts.guide_clips});
+  check_stage2_compat(opts, g2, wplan2, pack2, eff2, steps2);
 }
 
 namespace {
@@ -680,12 +697,15 @@ bool run_latent_upscale_handoff(const model::Options& opts, model::Model& model,
       encode_guide_clips(opts, model, codecs, s, stream, out);
   }
 
+  s.control_latent.clear();
   const int steps2 = std::max(1, int(s.eff_pack.knots.size()) - 1);
   s.wplan = plan_h3_windows(opts, model, s.geometry, s.refmod_blocks, s.eff_attn, steps2, s.eff.cfg_scale,
-                            !opts.dwd_adapter.empty());
+                            !opts.dwd_adapter.empty(), false);
+  check_stage2_compat(opts, s.geometry, s.wplan, s.eff_pack, s.eff, steps2);
   const std::size_t eff_budget = effective_budget_bytes(model, opts.device, opts.vram_budget_bytes);
   pack_request_from_encoded(opts, model, codecs, enc2, s.stage2_has_guide, s.stage2_is_pcrg,
-                            s.stage2_gazes ? &*s.stage2_gazes : nullptr, s.stage2_gaze_ms, eff_budget, stream, s, out);
+                            s.stage2_gazes ? &*s.stage2_gazes : nullptr, s.stage2_gaze_ms, eff_budget, stream, s, out,
+                            false);
   apply_split_audio_carry(opts.latent_upscaler.mode, s.eff_pack.audio_mode, s1_stop, stage1_res.audio_state,
                           stage1_step_noise_audio, s.wplan.is_windowed() ? s.wpacked.base_request : s.request,
                           s.eff_pack.audio_window);

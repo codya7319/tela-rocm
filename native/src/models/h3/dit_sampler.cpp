@@ -991,7 +991,7 @@ struct DitPlanPick {
 template <class ExtraVramFn>
 DitPlanPick eval_dit_modes(const Model& model, const DitShape& shape, const Request* request,
                            const plan::Settings& attention, bool has_control, bool record_notes,
-                           ExtraVramFn&& extra_vram_fn) {
+                           ExtraVramFn&& extra_vram_fn, bool assume_control_released = false) {
   const Weights& w = model.weights;
   DitPlanPick out;
   out.has_block_branch = model_has_block_branch(w);
@@ -1056,7 +1056,8 @@ DitPlanPick eval_dit_modes(const Model& model, const DitShape& shape, const Requ
     out.has_control_stream = jp.control.ring_bytes > 0;
     out.budget = jp.dit_budget_bytes;
   } else {
-    const std::size_t control_fixed = has_control ? controlnet::used_bytes(model) : control_mapped;
+    const std::size_t control_fixed =
+        assume_control_released ? 0 : (has_control ? controlnet::used_bytes(model) : control_mapped);
     out.budget = vram::sat_sub(total_budget, control_fixed);
     if (has_control && model.controlnet != nullptr)
       out.control_plan = {model.controlnet->header.blocks, 0, model.controlnet->heap.used(), 0, 0};
@@ -1096,15 +1097,18 @@ struct DitPlanChoice {
 template <class BaseExtraFn>
 DitPlanChoice pick_dit_plan(const Model& model, const DitShape& shape, const Request* request,
                             const plan::Settings& attention, int m_va, bool has_cfg, bool has_control,
-                            bool record_notes, BaseExtraFn&& base_extra_fn) {
+                            bool record_notes, BaseExtraFn&& base_extra_fn, bool assume_control_released = false) {
   const bool use_liteca = attention.step_cache == plan::StepCache::liteca;
   const int lc_rank = liteca::default_schedule(shape.steps).k_rank;
   auto eval_for = [&](bool host_history, bool notes) {
-    return eval_dit_modes(model, shape, request, attention, has_control, notes, [&](const plan::Settings& ma) {
-      const std::size_t lc_b =
-          ma.step_cache == plan::StepCache::liteca ? liteca_vram_bytes(m_va, lc_rank, has_cfg, host_history) : 0;
-      return base_extra_fn(ma) + lc_b;
-    });
+    return eval_dit_modes(
+        model, shape, request, attention, has_control, notes,
+        [&](const plan::Settings& ma) {
+          const std::size_t lc_b =
+              ma.step_cache == plan::StepCache::liteca ? liteca_vram_bytes(m_va, lc_rank, has_cfg, host_history) : 0;
+          return base_extra_fn(ma) + lc_b;
+        },
+        assume_control_released);
   };
   DitPlanChoice out{eval_for(false, record_notes), false};
   if (use_liteca) {
@@ -1584,13 +1588,14 @@ void step_sampler(const Request& request, const Latents& latents, int step, cons
 
 FitEstimate estimate_fit(const Model& model, int rows, int text, int ref_rows, int max_sparse_rows,
                          std::size_t floats, int steps, const plan::Settings& attention, bool has_cfg, bool has_dwd,
-                         bool has_control, std::size_t guidance_bytes) {
+                         bool has_control, std::size_t guidance_bytes, bool assume_control_released) {
   const DitShape shape{.rows = rows, .text = std::max(1, text), .ref_rows = ref_rows,
                        .max_sparse_rows = max_sparse_rows, .steps = std::max(1, steps),
                        .timesteps = 4, .hist = 1, .floats = floats, .video_floats = floats, .has_mask = true};
   const int m_va = std::max(0, rows - shape.text - std::max(0, ref_rows));
   const DitPlanChoice c = pick_dit_plan(
-      model, shape, nullptr, attention, m_va, has_cfg, has_control, false, [&](const plan::Settings& ma) {
+      model, shape, nullptr, attention, m_va, has_cfg, has_control, false,
+      [&](const plan::Settings& ma) {
         std::size_t extra = has_dwd ? std::size_t(rows) * hidden * sizeof(__nv_bfloat16) : 0;
         if (has_cfg)
           extra += floats * sizeof(float) + std::size_t(shape.text) * hidden * sizeof(__nv_bfloat16) +
@@ -1599,7 +1604,8 @@ FitEstimate estimate_fit(const Model& model, int rows, int text, int ref_rows, i
           extra += std::size_t(rows) * heads * head_dim * sizeof(__nv_bfloat16);
         if (has_control) extra += controlnet::buffer_bytes(rows, floats);
         return extra + guidance_bytes;
-      });
+      },
+      assume_control_released);
   const std::size_t floor_bytes = vram::steady_floor_bytes(model.profile.facts.is_wddm, model.profile.facts.vram);
   const std::size_t total_peak = vram::sat_add(c.plan.picked.peak_bytes, floor_bytes);
   if (c.plan.picked.index < 0) return {false, total_peak};

@@ -228,7 +228,7 @@ RefTokenPlan plan_ref_tokens(const engine::Geometry& g, const engine::CodecOpsdS
 void check_inputs(const tela_inputs& in);
 engine::WindowPlan plan_h3_windows(const model::Options& opts, const model::Model& model, const engine::Geometry& g,
                                    std::span<const engine::RefModBlock> refmods, const plan::Settings& attn, int steps,
-                                   float cfg_scale, bool has_dwd);
+                                   float cfg_scale, bool has_dwd, bool use_controlnet = true);
 void resolve_inputs(const model::Options& opts, const model::Model& model, RenderState& s);
 void run_conditioning_and_pack(const model::Options& opts, model::Model& model, engine::Codecs& codecs,
                                engine::Cache& cache, cudaStream_t stream, RenderState& s, engine::RenderResult& out);
@@ -265,7 +265,8 @@ void check_two_stage_upfront(const model::Options& opts, const model::Model& mod
 void pack_request_from_encoded(const model::Options& opts, model::Model& model, engine::Codecs& codecs,
                                const engine::Encoded& encoded, bool has_guide, bool is_pcrg,
                                const engine::GazeSet* gazes, double gaze_ms, std::size_t eff_budget_bytes,
-                               cudaStream_t stream, RenderState& s, engine::RenderResult& out);
+                               cudaStream_t stream, RenderState& s, engine::RenderResult& out,
+                               bool enable_controlnet = true);
 bool run_latent_upscale_handoff(const model::Options& opts, model::Model& model, engine::Codecs& codecs,
                                 model::Result& stage1_res, cudaStream_t stream, RenderState& s,
                                 engine::RenderResult& out);

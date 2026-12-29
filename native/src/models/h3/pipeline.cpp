@@ -833,6 +833,24 @@ class H3Pipeline final : public engine::Pipeline {
       dit_result = run_dit(s, in, stream, out);
     }
     if (s.two_stage.active) {
+      std::unique_ptr<model::ControlNet> saved_cn;
+      ScopeGuard restore_cn{[&]() noexcept {
+        if (saved_cn && !model_.controlnet && !dit_load_pending_ && is_ready_)
+          model_.controlnet = std::move(saved_cn);
+      }};
+      if (model_.controlnet && options_.latent_upscaler.mode == model::LatentUpscaleMode::refine) {
+        if (stream) gpu::sync_setup(stream);
+        if (options_.is_oneshot) {
+          model_.controlnet.reset();
+          is_ready_ = false;
+        } else {
+          if (model_.controlnet->heap.mapped() > 0 && !model_.controlnet->heap.is_parked())
+            model_.controlnet->heap.park(stream, HostPin::unpinned);
+          model_.controlnet->heap.unpin_host();
+          saved_cn = std::move(model_.controlnet);
+        }
+        log("controlnet", "stage-1 complete; suspended ControlNet for stage-2 refine");
+      }
       const bool run_stage2 =
           models::h3::run_latent_upscale_handoff(options_, model_, ensure_codecs(), dit_result, stream, s, out);
       s.two_stage.active = false;

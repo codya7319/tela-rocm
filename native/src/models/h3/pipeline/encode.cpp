@@ -513,7 +513,8 @@ void encode_guide_clips(const model::Options& opts, model::Model& model, engine:
 void pack_request_from_encoded(const model::Options& opts, model::Model& model, engine::Codecs& codecs,
                                const engine::Encoded& encoded, bool has_guide, bool is_pcrg,
                                const engine::GazeSet* gazes, double gaze_ms, std::size_t eff_budget_bytes,
-                               cudaStream_t stream, RenderState& s, engine::RenderResult& out) {
+                               cudaStream_t stream, RenderState& s, engine::RenderResult& out,
+                               bool enable_controlnet) {
   const auto mark = Clock::now();
   std::optional<engine::Encoded> augmented;
   const engine::Encoded* src_encoded = &encoded;
@@ -536,6 +537,11 @@ void pack_request_from_encoded(const model::Options& opts, model::Model& model, 
     log("audio_refs", std::format("count={} mode={} ref_t={}", s.geometry.standalone_audios.size(), mode_name,
                                   s.geometry.total_ref_audio_t()));
   }
+  if (!enable_controlnet) {
+    s.control_latent.clear();
+    s.request.control_latent.clear();
+    s.request.control = {};
+  }
   if (!s.wplan.is_windowed()) {
     if (opts.window_frames > 0) {
       warn("window", std::format("--window-frames {} collapses to a single pass for this {}-frame clip (window covers "
@@ -547,8 +553,13 @@ void pack_request_from_encoded(const model::Options& opts, model::Model& model, 
     s.request = is_pcrg ? pack_pcrg(*src_encoded, s.eff, s.geometry, pack_opts)
                         : (gazes ? pack_gaze(*src_encoded, *gazes, gaze_ms, s.eff, s.geometry, pack_opts)
                                  : engine::pack(*src_encoded, s.eff, s.eff_pack));
-    s.request.control_latent = std::move(s.control_latent);
-    s.request.control = opts.controlnet.schedule;
+    if (enable_controlnet) {
+      s.request.control_latent = std::move(s.control_latent);
+      s.request.control = opts.controlnet.schedule;
+    } else {
+      s.request.control_latent.clear();
+      s.request.control = {};
+    }
     s.request.spectral = opts.spectral;
     model::coarse::check_request(s.request);
     out.pack_ms += since_ms(mark);
@@ -681,7 +692,8 @@ void check_inputs(const tela_inputs& in) {
 
 engine::WindowPlan plan_h3_windows(const model::Options& opts, const model::Model& model, const engine::Geometry& g,
                                    std::span<const engine::RefModBlock> refmods, const plan::Settings& attn, int steps,
-                                   float cfg_scale, bool has_dwd) {
+                                   float cfg_scale, bool has_dwd, bool use_controlnet) {
+  const bool with_cn = use_controlnet && !opts.controlnet.path.empty();
   std::size_t deferred_dit_bytes = 0;
   if (model.heap.used() == 0) {
     constexpr std::size_t k_inner = std::size_t(model::heads) * model::head_dim;
@@ -697,7 +709,7 @@ engine::WindowPlan plan_h3_windows(const model::Options& opts, const model::Mode
     constexpr std::size_t k_cond_elems = std::size_t(model::hidden) * std::size_t(model::text_dim);
     const std::size_t non_block = (k_refiner_elems + k_cond_elems) * sizeof(__nv_bfloat16);
     deferred_dit_bytes = vram::sat_add(non_block, vram::sat_add(one_block, one_block));
-    if (!opts.controlnet.path.empty()) {
+    if (with_cn) {
       deferred_dit_bytes = vram::sat_add(
           deferred_dit_bytes, model::controlnet::estimate_bytes(opts.controlnet.path, model.profile.precision.weights));
     }
@@ -710,9 +722,10 @@ engine::WindowPlan plan_h3_windows(const model::Options& opts, const model::Mode
         if (!engine::window_tokens_fit_int(est, 1024)) return {false, 0};
         const model::FitEstimate fe = model::estimate_fit(
             model, int(1024 + est.media_tokens), 1024, int(est.ref_video_tokens), int(est.media_tokens),
-            est.latent_floats, steps, attn, cfg_scale > 1.0f, has_dwd, !opts.controlnet.path.empty(),
+            est.latent_floats, steps, attn, cfg_scale > 1.0f, has_dwd, with_cn,
             model::guidance::workspace_bytes(opts.pack.guidance, est.latent_floats, cfg_scale > 1.0f) +
-                deferred_dit_bytes);
+                deferred_dit_bytes,
+            !use_controlnet);
         return {fe.fits, fe.peak_bytes};
       });
 }
